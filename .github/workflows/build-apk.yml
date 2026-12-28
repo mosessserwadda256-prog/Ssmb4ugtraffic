@@ -1,0 +1,429 @@
+name: Build SSMB4 Traffic UG APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Create All App Files
+        run: |
+          mkdir -p www
+
+          cat << 'END_PKG' > package.json
+          {
+            "name": "ssmb4trafficug",
+            "version": "1.0.0",
+            "description": "SSMB4 Traffic UG - Smart Traffic & Escort Navigation",
+            "private": true,
+            "dependencies": {
+              "@capacitor-community/admob": "^8.0.0",
+              "@capacitor/android": "^8.0.0",
+              "@capacitor/core": "^8.0.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^8.0.0"
+            }
+          }
+          END_PKG
+
+          cat << 'END_CFG' > capacitor.config.json
+          {
+            "appId": "com.ssmb4trafficug.app",
+            "appName": "SSMB4 Traffic UG",
+            "webDir": "www"
+          }
+          END_CFG
+
+          cat << 'END_HTML' > www/index.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <title>SSMB4 Traffic UG</title>
+            <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+            <style>
+              * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+              body, html { height: 100%; width: 100%; overflow: hidden; background: #0f172a; color: #f8fafc; }
+              #map { position: absolute; inset: 0; z-index: 1; }
+              .top-hud {
+                position: absolute; top: 10px; left: 10px; right: 10px; z-index: 1000;
+                display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+              }
+              .card {
+                background: rgba(15, 23, 42, 0.92); backdrop-filter: blur(8px);
+                border: 1px solid rgba(255,255,255,0.12); border-radius: 14px;
+                padding: 10px; pointer-events: auto; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+              }
+              .search-row { display: flex; gap: 6px; }
+              .search-row input {
+                flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155;
+                background: #1e293b; color: #fff; font-size: 14px; outline: none; min-width: 0;
+              }
+              button {
+                border: none; border-radius: 10px; padding: 10px 12px; font-weight: 600;
+                font-size: 13px; cursor: pointer; transition: opacity .15s;
+              }
+              button:active { opacity: 0.8; }
+              .btn-primary { background: #22c55e; color: #052e16; }
+              .btn-blue { background: #3b82f6; color: #fff; }
+              .btn-amber { background: #f59e0b; color: #1c1917; }
+              .btn-red { background: #ef4444; color: #fff; }
+              .btn-dark { background: #334155; color: #f8fafc; }
+              #turnBanner {
+                display: none; align-items: center; gap: 10px;
+                background: linear-gradient(135deg, #1d4ed8, #0f172a);
+              }
+              .turn-icon {
+                min-width: 42px; height: 42px; border-radius: 10px; background: rgba(255,255,255,0.15);
+                display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700;
+              }
+              .turn-text { flex: 1; }
+              .turn-text .step-main { font-size: 14px; font-weight: 700; }
+              .turn-text .step-sub { font-size: 12px; color: #cbd5e1; margin-top: 2px; }
+              .bottom-hud {
+                position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 1000;
+                display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+              }
+              .route-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+              .route-chip {
+                flex: 0 0 auto; padding: 8px 10px; border-radius: 10px; font-size: 12px;
+                background: #1e293b; border: 1px solid #475569; color: #e2e8f0; cursor: pointer;
+              }
+              .route-chip.active { border-color: #22c55e; background: #14532d; color: #fff; }
+              .route-chip.jammed { border-color: #ef4444; }
+              .actions-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+              .escort-row { display: flex; gap: 6px; align-items: center; justify-content: space-between; margin-top: 6px; }
+              .car-select { display: flex; gap: 6px; flex-wrap: wrap; }
+              .car-btn {
+                padding: 6px 10px; border-radius: 8px; font-size: 12px; background: #1e293b;
+                color: #e2e8f0; border: 1px solid #475569;
+              }
+              .car-btn.selected { border-color: #38bdf8; background: #0c4a6e; color: #fff; }
+              .status-line { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+              .escort-marker { transition: transform 0.08s linear; }
+            </style>
+          </head>
+          <body>
+            <div id="map"></div>
+            <div class="top-hud">
+              <div class="card">
+                <div class="search-row">
+                  <input id="searchInput" type="text" placeholder="Search Uganda destination or tap map..." />
+                  <button class="btn-blue" id="searchBtn">Find</button>
+                  <button class="btn-dark" id="gpsBtn" title="My GPS">GPS</button>
+                </div>
+                <div class="status-line" id="hintText">
+                  Tap anywhere on the map to pin your destination.
+                </div>
+              </div>
+              <div class="card" id="turnBanner">
+                <div class="turn-icon" id="turnIcon">↑</div>
+                <div class="turn-text">
+                  <div class="step-main" id="turnMain">Ready to escort</div>
+                  <div class="step-sub" id="turnSub">Follow the animated escort car</div>
+                </div>
+              </div>
+            </div>
+            <div class="bottom-hud">
+              <div class="card">
+                <div class="route-chips" id="routeChips"></div>
+                <div class="actions-row" style="margin-top:6px;">
+                  <button class="btn-primary" id="startEscortBtn">Start Escort</button>
+                  <button class="btn-red" id="reportJamBtn">Report Jam</button>
+                  <button class="btn-amber" id="unlockVipBtn">Watch Ad: VIP Car</button>
+                </div>
+                <div class="escort-row">
+                  <div class="car-select" id="carSelect">
+                    <button class="car-btn selected" data-car="sedan">Sedan (Free)</button>
+                    <button class="car-btn" data-car="vip" id="vipCarBtn">VIP Escort 🔒</button>
+                  </div>
+                  <button class="btn-dark" id="clearBtn">Reset</button>
+                </div>
+              </div>
+            </div>
+            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+            <script>
+              const ADMOB_REWARDED_ID = 'ca-app-pub-1138442912080463/5726298802';
+              const IS_TESTING_ADS = true;
+              let vipUnlocked = false;
+              let selectedCar = 'sedan';
+
+              async function initAdMob() {
+                const AdMob = window.Capacitor?.Plugins?.AdMob;
+                if (!AdMob) return;
+                try {
+                  await AdMob.initialize({ initializeForTesting: IS_TESTING_ADS });
+                  await AdMob.prepareRewardVideoAd({
+                    adId: ADMOB_REWARDED_ID,
+                    isTesting: IS_TESTING_ADS
+                  });
+                } catch (e) {
+                  setHint('AdMob init note: ' + (e?.message || 'waiting for network'));
+                }
+              }
+
+              async function watchRewardedAdToUnlockVip() {
+                const AdMob = window.Capacitor?.Plugins?.AdMob;
+                if (!AdMob) {
+                  const preview = confirm(
+                    'Real AdMob Rewarded Ads run inside the Android APK.\n\nPreview VIP Escort unlock in browser now?'
+                  );
+                  if (preview) grantVipReward();
+                  return;
+                }
+                try {
+                  setHint('Loading rewarded ad...');
+                  await AdMob.prepareRewardVideoAd({
+                    adId: ADMOB_REWARDED_ID,
+                    isTesting: IS_TESTING_ADS
+                  });
+                  const reward = await AdMob.showRewardVideoAd();
+                  if (reward) grantVipReward();
+                  AdMob.prepareRewardVideoAd({
+                    adId: ADMOB_REWARDED_ID,
+                    isTesting: IS_TESTING_ADS
+                  }).catch(() => {});
+                } catch (err) {
+                  setHint('Ad error: ' + (err?.message || 'Check internet and try again.'));
+                }
+              }
+
+              function grantVipReward() {
+                vipUnlocked = true;
+                selectedCar = 'vip';
+                const vipBtn = document.getElementById('vipCarBtn');
+                vipBtn.textContent = 'VIP Escort ✓';
+                document.querySelectorAll('.car-btn').forEach(b => b.classList.remove('selected'));
+                vipBtn.classList.add('selected');
+                document.getElementById('unlockVipBtn').textContent = 'VIP Unlocked ✓';
+                setHint('VIP Escort Car & Jam-Bypass unlocked!');
+                updateEscortIconAngle(lastBearing);
+              }
+
+              const DEFAULT_ORIGIN = [0.3136, 32.5811];
+              let origin = [...DEFAULT_ORIGIN];
+              let destination = null;
+              let reportJamMode = false;
+              let jams = [];
+              let routesData = [];
+              let selectedRouteIndex = 0;
+              let routeLayers = [];
+              let escortMarker = null;
+              let animFrame = null;
+              let isEscorting = false;
+              let lastBearing = 0;
+
+              const map = L.map('map', { zoomControl: false }).setView(DEFAULT_ORIGIN, 13);
+              L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap contributors'
+              }).addTo(map);
+
+              const originMarker = L.circleMarker(origin, {
+                radius: 8, color: '#fff', weight: 2, fillColor: '#3b82f6', fillOpacity: 1
+              }).addTo(map).bindPopup('Start / Your Location');
+              let destMarker = null;
+
+              function locateUser() {
+                if (!navigator.geolocation) {
+                  setHint('GPS unavailable — using Kampala City Square as start.');
+                  return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                  pos => {
+                    origin = [pos.coords.latitude, pos.coords.longitude];
+                    originMarker.setLatLng(origin);
+                    map.setView(origin, 14);
+                    setHint('GPS locked! Tap the map or search to pin your destination.');
+                    if (destination) fetchRoutes();
+                  },
+                  () => setHint('Tap anywhere on the map to pin your destination.')
+                );
+              }
+
+              map.on('click', (e) => {
+                const { lat, lng } = e.latlng;
+                if (reportJamMode) {
+                  addJamHotspot(lat, lng);
+                  reportJamMode = false;
+                  document.getElementById('reportJamBtn').textContent = 'Report Jam';
+                  return;
+                }
+                setDestination(lat, lng, 'Pinned Destination');
+              });
+
+              function setDestination(lat, lng, label) {
+                destination = [lat, lng];
+                if (!destMarker) {
+                  destMarker = L.marker(destination).addTo(map);
+                } else {
+                  destMarker.setLatLng(destination);
+                }
+                destMarker.bindPopup(escapeHtml(label)).openPopup();
+                fetchRoutes();
+              }
+
+              function addJamHotspot(lat, lng) {
+                const marker = L.circle([lat, lng], {
+                  radius: 110, color: '#ef4444', fillColor: '#ef4444', fillOpacity: 0.35
+                }).addTo(map).bindPopup('Reported Traffic Jam (Avoiding)');
+                jams.push({ lat, lng, marker });
+                setHint('Jam marked! Finding clearest alternative routes...');
+                if (destination) fetchRoutes();
+              }
+
+              async function fetchRoutes() {
+                if (!destination) return;
+                stopEscort();
+                setHint('Finding connected roads & alternative routes...');
+                const url = `https://router.project-osrm.org/route/v1/driving/${origin[1]},${origin[0]};${destination[1]},${destination[0]}?overview=full&geometries=geojson&alternatives=true&steps=true`;
+                try {
+                  const res = await fetch(url);
+                  const data = await res.json();
+                  if (data.code !== 'Ok' || !data.routes?.length) {
+                    setHint('No connected road route found between those points.');
+                    return;
+                  }
+                  routesData = data.routes.map((r, idx) => {
+                    const coords = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+                    const hitsJam = coords.some(([lat, lng]) =>
+                      jams.some(j => haversineMeters(lat, lng, j.lat, j.lng) < 120)
+                    );
+                    return { ...r, coords, hitsJam, originalIdx: idx };
+                  });
+                  routesData.sort((a, b) => Number(a.hitsJam) - Number(b.hitsJam));
+                  selectedRouteIndex = 0;
+                  drawRoutes();
+                  renderRouteChips();
+                  const best = routesData[0];
+                  setHint(best.hitsJam
+                    ? 'Warning: Routes pass near a reported jam.'
+                    : `Found ${routesData.length} route(s). Tap "Start Escort" to guide you!`);
+                } catch {
+                  setHint('Network error loading routes. Check internet connection.');
+                }
+              }
+
+              function drawRoutes() {
+                routeLayers.forEach(l => map.removeLayer(l));
+                routeLayers = [];
+                routesData.forEach((route, i) => {
+                  const isSelected = i === selectedRouteIndex;
+                  const color = route.hitsJam ? '#ef4444' : (isSelected ? '#22c55e' : '#64748b');
+                  const line = L.polyline(route.coords, {
+                    color,
+                    weight: isSelected ? 6 : 4,
+                    opacity: isSelected ? 0.95 : 0.65,
+                    dashArray: isSelected ? null : '6, 8'
+                  }).addTo(map);
+                  line.on('click', () => {
+                    selectedRouteIndex = i;
+                    drawRoutes();
+                    renderRouteChips();
+                  });
+                  routeLayers.push(line);
+                });
+                if (routeLayers[selectedRouteIndex]) {
+                  map.fitBounds(routeLayers[selectedRouteIndex].getBounds(), { padding: [70, 90] });
+                }
+              }
+
+              function renderRouteChips() {
+                const container = document.getElementById('routeChips');
+                container.innerHTML = '';
+                routesData.forEach((r, i) => {
+                  const mins = Math.max(1, Math.round(r.duration / 60));
+                  const km = (r.distance / 1000).toFixed(1);
+                  const btn = document.createElement('button');
+                  btn.className = `route-chip ${i === selectedRouteIndex ? 'active' : ''} ${r.hitsJam ? 'jammed' : ''}`;
+                  btn.textContent = `${r.hitsJam ? '⚠ Jam ' : (i === 0 ? '★ Clear ' : 'Alt ')}${mins} min (${km} km)`;
+                  btn.onclick = () => {
+                    selectedRouteIndex = i;
+                    drawRoutes();
+                    renderRouteChips();
+                  };
+                  container.appendChild(btn);
+                });
+              }
+
+              function createCarSvg(type) {
+                const bodyColor = type === 'vip' ? '#f59e0b' : '#38bdf8';
+                const roofLight = type === 'vip'
+                  ? `<rect x="14" y="18" width="12" height="4" rx="2" fill="#ef4444"/>`
+                  : '';
+                return `
+                  <svg width="40" height="40" viewBox="0 0 40 40" style="filter: drop-shadow(0 3px 6px rgba(0,0,0,0.6));">
+                    <rect x="11" y="5" width="18" height="30" rx="6" fill="${bodyColor}" stroke="#fff" stroke-width="2"/>
+                    <rect x="13" y="10" width="14" height="7" rx="2" fill="#0f172a"/>
+                    <rect x="13" y="24" width="14" height="5" rx="2" fill="#0f172a"/>
+                    ${roofLight}
+                    <circle cx="15" cy="7" r="1.5" fill="#fef08a"/>
+                    <circle cx="25" cy="7" r="1.5" fill="#fef08a"/>
+                  </svg>`;
+              }
+
+              function updateEscortIconAngle(deg) {
+                lastBearing = deg;
+                if (!escortMarker) return;
+                const el = escortMarker.getElement();
+                if (el) {
+                  const inner = el.querySelector('.escort-rot');
+                  if (inner) {
+                    inner.innerHTML = createCarSvg(selectedCar);
+                    inner.style.transform = `rotate(${deg}deg)`;
+                  }
+                }
+              }
+
+              function startEscort() {
+                if (!routesData.length) {
+                  setHint('Pin a destination first so the escort car has a route!');
+                  return;
+                }
+                stopEscort();
+                const route = routesData[selectedRouteIndex];
+                const coords = route.coords;
+                const steps = route.legs?.[0]?.steps || [];
+                if (coords.length < 2) return;
+                isEscorting = true;
+                document.getElementById('turnBanner').style.display = 'flex';
+                document.getElementById('startEscortBtn').textContent = 'Escorting...';
+                const icon = L.divIcon({
+                  className: 'escort-marker',
+                  html: `<div class="escort-rot" style="width:40px;height:40px;">${createCarSvg(selectedCar)}</div>`,
+                  iconSize: [40, 40],
+                  iconAnchor: [20, 20]
+                });
+                escortMarker = L.marker(coords[0], { icon, zIndexOffset: 1000 }).addTo(map);
+                let segIndex = 0;
+                let progress = 0;
+                const speedFactor = selectedCar === 'vip' ? 0.032 : 0.022;
+
+                function animate() {
+                  if (!isEscorting) return;
+                  const p1 = coords[segIndex];
+                  const p2 = coords[segIndex + 1];
+                  if (!p2) {
+                    document.getElementById('turnIcon').textContent = '🏁';
+                    document.getElementById('turnMain').textContent = 'Arrived at destination!';
+                    document.getElementById('turnSub').textContent = 'Escort complete — zero wrong turns.';
+                    isEscorting = false;
+                    document.getElementById('startEscortBtn').textContent = 'Res
